@@ -202,6 +202,9 @@ public static class GuiSettings
             ImGui.Checkbox("Revert character before restoring automation", ref C.RevertBeforeAutomationRestore);
             ImGuiEx.Spacing();
             ImGui.Checkbox("Revert character before applying rule", ref C.RevertGlamourerBeforeApply);
+            ImGuiEx.Spacing();
+            ImGui.Checkbox("Apply base preset's Glamourer as a layer", ref C.ApplyBaseGlamourerAsLayer);
+            ImGuiEx.HelpMarker("Apply the base preset's Glamourer entry first on every change, then apply rule and static presets on top of it. When disabled, the base preset's Glamourer entry is only used when no rule or static preset sets one.");
 
 
             ImGui.Separator();

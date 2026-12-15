@@ -22,6 +22,7 @@ public class Config : IEzConfig
     public GlamourerNoRuleBehavior GlamNoRuleBehaviour = GlamourerNoRuleBehavior.RevertToNormal;
     public bool RevertBeforeAutomationRestore = false;
     public bool RevertGlamourerBeforeApply = false;
+    public bool ApplyBaseGlamourerAsLayer = false;
     public bool ManageGlamourerAutomation = false;
     public bool AllowNegativeConditions = false;
     public bool GlamourerFullPath = false;

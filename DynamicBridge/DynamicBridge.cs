@@ -523,6 +523,12 @@ public unsafe class DynamicBridge : IDalamudPlugin
                     var DoNullPenumbra = true;
                     HashSet<Guid> moodleCleanup = [];
                     HashSet<Guid> lociCleanup = [];
+                    var baseGlamourerApplied = false;
+                    if(C.EnableGlamourer && C.ApplyBaseGlamourerAsLayer)
+                    {
+                        ApplyPresetGlamourer(profile.FallbackPreset, true, ref DoNullGlamourer);
+                        baseGlamourerApplied = !DoNullGlamourer;
+                    }
                     for(var i = 0; i < newRule.Count; i++)
                     {
                         var rule = newRule[i];
@@ -544,7 +550,7 @@ public unsafe class DynamicBridge : IDalamudPlugin
                                 }
                                 if(C.EnableGlamourer)
                                 {
-                                    ApplyPresetGlamourer(preset, isFirst, ref DoNullGlamourer);
+                                    ApplyPresetGlamourer(preset, isFirst && !baseGlamourerApplied, ref DoNullGlamourer);
                                 }
                                 if(C.EnableHonorific)
                                 {
@@ -779,6 +785,7 @@ public unsafe class DynamicBridge : IDalamudPlugin
                     TaskManager.Enqueue(Utils.WaitUntilInteractable);
                     TaskManager.Enqueue(() => GlamourerManager.ApplyToSelf(design.Value), $"ApplyToSelf({design})");
                     PluginLog.Debug($"Applying design {design}");
+                    isFirst = false;
                 }
             }
         }
