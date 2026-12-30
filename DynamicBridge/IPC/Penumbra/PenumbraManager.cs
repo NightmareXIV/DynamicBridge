@@ -1,101 +1,241 @@
-﻿using ECommons.EzIpcManager;
+﻿using DynamicBridge.Configuration;
 using Penumbra.Api.Enums;
 using Penumbra.Api.IpcSubscribers;
 
 namespace DynamicBridge.IPC.Penumbra;
-public class PenumbraManager
+
+public readonly record struct PenumbraAssignment(SpecialPenumbraAssignment Type, string Name);
+
+public class PenumbraManager : IDisposable
 {
-    private bool IsAssignmentSet = false;
-    private Guid? OldAssignment = null;
+    public readonly AppearanceProvider Api = new("Penumbra", 5, new ApiVersion(Svc.PluginInterface).Invoke);
+    private readonly IDisposable OnInitialized;
+    private readonly IDisposable OnDisposed;
+    private readonly IDisposable OnRedrawn;
+    private readonly GetCollections GetCollections = new(Svc.PluginInterface);
+    private readonly GetCollectionForObject GetCollection = new(Svc.PluginInterface);
+    private readonly SetCollectionForObject SetCollection = new(Svc.PluginInterface);
+    private readonly RedrawObject Redraw = new(Svc.PluginInterface);
+    private Dictionary<Guid, string> Collections;
+    private PenumbraAssignment? Selection;
+    private (Guid? Original, Guid? Applied)? Assignment;
+    private volatile nint RedrawActor;
+    private long RedrawDeadline;
 
     public PenumbraManager()
     {
-        EzIPC.Init(this, "Penumbra");
+        OnInitialized = Initialized.Subscriber(Svc.PluginInterface, Api.Initialized);
+        OnDisposed = Disposed.Subscriber(Svc.PluginInterface, Api.Disposed);
+        OnRedrawn = GameObjectRedrawn.Subscriber(Svc.PluginInterface, OnRedraw);
+        UpdateProvider();
     }
 
-    private GetCollections GetCollections = new(Svc.PluginInterface);
-    public IEnumerable<string> GetCollectionNames()
+    public void UpdateProvider()
     {
-        try
+        if(Api.Update())
         {
-            return GetCollections.Invoke().Select(x => x.Value);
-        }
-        catch(Exception e)
-        {
-            e.Log();
-            return [];
+            RedrawActor = 0;
+            ResetCache();
+            Api.Start(Selection.HasValue || Assignment.HasValue);
         }
     }
 
-    public Guid GetGuidForCollection(string collectionName)
-    {
-        try
-        {
-            return new GetCollectionsByIdentifier(Svc.PluginInterface).Invoke(collectionName).FirstOrDefault().Id;
-        }
-        catch(Exception e)
-        {
-            e.Log();
-        }
-        return default;
-    }
+    public void ResetCache() => Collections = null;
 
-    public void SetAssignment(string newAssignment)
+    private bool LoadCollections()
     {
+        if(!Api.Ready)
+        {
+            return false;
+        }
         try
         {
-            (PenumbraApiEc, (Guid Id, string Name)? OldCollection) result;
-            if(newAssignment == "")
-                result = new SetCollectionForObject(Svc.PluginInterface).Invoke(0, null, true, true);
-            else
-                result = new SetCollectionForObject(Svc.PluginInterface).Invoke(0, GetGuidForCollection(newAssignment), true, true);
-            if(!result.Item1.EqualsAny(PenumbraApiEc.Success, PenumbraApiEc.NothingChanged))
+            if(Collections == null)
             {
-                var e = $"Error setting Penumbra assignment: {result.Item1}";
-                PluginLog.Error(e);
-                Notify.Error(e);
+                Collections = GetCollections.Invoke() ?? throw new InvalidOperationException("No collection list returned.");
+                Api.ListLoaded();
             }
-            else
+            return true;
+        }
+        catch(Exception e)
+        {
+            Api.ListFailed(e);
+            return false;
+        }
+    }
+
+    public IEnumerable<KeyValuePair<Guid, string>> GetCollectionEntries() => LoadCollections() ? Collections.Where(x => x.Key != Guid.Empty) : [];
+
+    public Guid? GetGuidForCollection(string name)
+    {
+        if(string.IsNullOrEmpty(name) || !LoadCollections())
+        {
+            return null;
+        }
+        var matches = Collections.Where(x => x.Key != Guid.Empty && string.Equals(name, x.Value, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if(matches.Length > 0)
+        {
+            return matches.Length == 1 ? matches[0].Key : null;
+        }
+        if(Guid.TryParse(name, out var guid))
+        {
+            return guid != Guid.Empty && Collections.ContainsKey(guid) ? guid : null;
+        }
+        if(name.Length >= 8)
+        {
+            var ids = Collections.Keys.Where(x => x != Guid.Empty && x.ToString().StartsWith(name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            if(ids.Length == 1)
             {
-                if(!IsAssignmentSet)
-                {
-                    IsAssignmentSet = true;
-                    OldAssignment ??= result.OldCollection?.Id;
-                }
-                if(result.Item1 == PenumbraApiEc.Success) P.TaskManager.Enqueue(RedrawLocalPlayer);
+                return ids[0];
             }
         }
+        return null;
+    }
+
+    public void Select(PenumbraAssignment? selection)
+    {
+        Selection = selection;
+        Api.Refresh();
+        ResetCache();
+        Api.Start(Selection.HasValue || Assignment.HasValue);
+    }
+
+    public bool Restoring => !Selection.HasValue && Assignment.HasValue;
+
+    public bool Update()
+    {
+        if(!Api.CanRun)
+        {
+            return false;
+        }
+        Guid? target;
+        if(Selection.HasValue)
+        {
+            switch(Selection.Value.Type)
+            {
+                case SpecialPenumbraAssignment.Remove_Individual_Assignment:
+                    target = null;
+                    break;
+                case SpecialPenumbraAssignment.Use_No_Mods:
+                    target = Guid.Empty;
+                    break;
+                case SpecialPenumbraAssignment.Use_Named_Collection:
+                    target = GetGuidForCollection(Selection.Value.Name);
+                    if(!target.HasValue)
+                    {
+                        if(Api.Ready)
+                        {
+                            Api.Fail($"Collection missing or ambiguous - {Selection.Value.Name}. Assignment unchanged.", false);
+                            Notify.Warning(Api.Error);
+                        }
+                        return false;
+                    }
+                    break;
+                default:
+                    Api.Fail("Unknown collection assignment type.", false);
+                    return false;
+            }
+        }
+        else
+        {
+            target = Assignment.Value.Original;
+        }
+
+        try
+        {
+            var current = GetCollection.Invoke(0);
+            if(!current.ObjectValid)
+            {
+                Api.Fail("Player unavailable for collection assignment.");
+                return false;
+            }
+            Guid? individual = current.IndividualSet ? current.EffectiveCollection.Id : null;
+            if(Assignment.HasValue && individual != Assignment.Value.Applied)
+            {
+                Assignment = null;
+                Selection = null;
+                Api.Fail("Individual assignment changed externally. Leaving it untouched.", false);
+                return false;
+            }
+            if(individual == target)
+            {
+                Api.Complete();
+                return false;
+            }
+            var (result, old) = SetCollection.Invoke(0, target, true, true);
+            if(result == PenumbraApiEc.NothingChanged)
+            {
+                Api.Complete();
+                return false;
+            }
+            if(result != PenumbraApiEc.Success)
+            {
+                Api.Fail($"Could not {(Selection.HasValue ? "set" : "restore")} individual assignment ({result}).");
+                return false;
+            }
+            var original = Assignment.HasValue ? Assignment.Value.Original : old?.Id;
+            Assignment = target == original ? null : (original, target);
+            Api.Complete();
+        }
         catch(Exception e)
         {
-            e.Log();
+            Api.Fail($"Collection assignment failed. {e.Message}");
+            return false;
+        }
+
+        try
+        {
+            RedrawActor = Svc.Objects.LocalPlayer.Address;
+            RedrawDeadline = Environment.TickCount64 + 3000;
+            Redraw.Invoke(0);
+        }
+        catch(Exception e)
+        {
+            RedrawActor = 0;
+            Api.Fail($"Redraw request failed. {e.Message}", false);
+        }
+        return true;
+    }
+
+    private void OnRedraw(nint address, int index)
+    {
+        if(index == 0 && address == RedrawActor)
+        {
+            RedrawActor = 0;
         }
     }
 
-    public void UnsetAssignmentIfNeeded()
+    public bool WaitingForRedraw()
     {
-        if(!IsAssignmentSet) return;
-        try
+        if(RedrawActor == 0)
         {
-            var result = new SetCollectionForObject(Svc.PluginInterface).Invoke(0, OldAssignment, true, true);
-            OldAssignment = null;
-            IsAssignmentSet = false;
-            if(result.Item1 == PenumbraApiEc.Success) P.TaskManager.Enqueue(RedrawLocalPlayer);
+            return false;
         }
-        catch(Exception e)
+        if(Environment.TickCount64 < RedrawDeadline)
         {
-            e.Log();
+            return true;
         }
+        RedrawActor = 0;
+        PluginLog.Warning("Penumbra redraw timed out. Rechecking the local player before applying designs.");
+        return true;
     }
 
-    public void RedrawLocalPlayer()
+    public void EndSession()
     {
-        try
+        if(Assignment.HasValue)
         {
-            new RedrawObject(Svc.PluginInterface).Invoke(0);
+            var original = Assignment.Value.Original?.ToString() ?? "no individual assignment";
+            DuoLog.Warning($"Could not restore the previous Penumbra assignment ({original}).");
         }
-        catch(Exception e)
-        {
-            e.Log();
-        }
+        Assignment = null;
+        RedrawActor = 0;
+        Select(null);
+    }
+
+    public void Dispose()
+    {
+        OnRedrawn.Dispose();
+        OnInitialized.Dispose();
+        OnDisposed.Dispose();
     }
 }

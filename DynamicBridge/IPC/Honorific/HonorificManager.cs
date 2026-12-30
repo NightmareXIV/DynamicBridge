@@ -56,10 +56,10 @@ public class HonorificManager
             }
             else
             {
-                WasSet = true;
                 if(GetTitleData(C.HonotificUnfiltered ? null : [Player.CID]).TryGetFirst(x => x.Title == title, out var t))
                 {
                     SetCharacterTitle(Player.Object.ObjectIndex, JsonConvert.SerializeObject(t));
+                    WasSet = true;
                 }
                 else
                 {

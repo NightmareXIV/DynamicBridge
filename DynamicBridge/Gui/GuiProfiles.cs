@@ -99,7 +99,7 @@ public static class GuiProfiles
                         {
                             for(var q = 0; q < x.Indentation; q++)
                             {
-                                ImGuiEx.Spacing();
+                                
                             }
                             Utils.CollectionSelectable(null, $"{x.Name}", x.Name, targetCollection);
                         }

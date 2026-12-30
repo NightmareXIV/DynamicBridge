@@ -5,11 +5,10 @@ public class Migrator
 {
     public Migrator()
     {
-        Svc.Framework.Update += DoGlamourerMigration;
-        Svc.Framework.Update += DoProfileMigration;
+        DoProfileMigration();
     }
 
-    private void DoProfileMigration(object framework)
+    private void DoProfileMigration()
     {
 #pragma warning disable CS0612 // Type or member is obsolete
         PluginLog.Information($"Profile migration begins with {C.Profiles.Count} values");
@@ -20,7 +19,10 @@ public class Migrator
             var charName = x.Value.Name;
             x.Value.Name = $"Converted profile {charName}";
             x.Value.SetCharacter(x.Key);
-            if(x.Value.Name != "") C.SeenCharacters[x.Key] = charName;
+            if(x.Value.Name != "")
+            {
+                C.SeenCharacters[x.Key] = charName;
+            }
             foreach(var s in x.Value.Subprofiles)
             {
                 PluginLog.Information($"  Migrating subprofile {s.Name}");
@@ -30,67 +32,41 @@ public class Migrator
             x.Value.Subprofiles.Clear();
         }
         C.Profiles.Clear();
-        Svc.Framework.Update -= DoProfileMigration;
         EzConfig.Save();
 #pragma warning restore CS0612 // Type or member is obsolete
     }
 
-    private void DoGlamourerMigration(object a)
+    public void DoGlamourerMigration(GlamourerDesignInfo[] entries)
     {
-        if(C.EnableGlamourer)
+        var names = entries.GroupBy(x => x.Name).Where(x => x.Count() == 1).ToDictionary(x => x.Key, x => x.First().Identifier.ToString());
+        var changed = false;
+        foreach(var profile in C.ProfilesL.Append(C.GlobalProfile))
         {
-            var entries = P.GlamourerManager.GetDesigns();
-            if(entries.Any())
+            foreach(var preset in profile.GetPresetsUnion(false).Append(profile.FallbackPreset))
             {
-                PluginLog.Information($"Begin Glamourer name to guid migration");
-                MigrateProfile(C.GlobalProfile, entries);
-                foreach(var x in C.Profiles)
-                {
-                    MigrateProfile(x.Value, entries);
-                }
-                PluginLog.Information($"Finished Glamourer name to guid migration");
-
-                foreach(var x in C.ComplexGlamourerEntries)
-                {
-                    for(var i = 0; i < x.Designs.Count; i++)
-                    {
-                        if(!Guid.TryParse(x.Designs[i], out _))
-                        {
-                            if(entries.TryGetFirst(z => z.Name == x.Designs[i], out var value))
-                            {
-                                PluginLog.Information($">> Complex Glamourer Entry: changing {x.Designs[i]} -> {value.Identifier}");
-                                x.Designs[i] = value.Identifier.ToString();
-                            }
-                        }
-                    }
-                }
-                Svc.Framework.Update -= DoGlamourerMigration;
+                Migrate(preset.Glamourer);
             }
         }
-    }
-
-    private void MigrateProfile(Profile p, GlamourerDesignInfo[] entries)
-    {
-        try
+        foreach(var entry in C.ComplexGlamourerEntries)
         {
-            foreach(var x in p.GetPresetsUnion())
+            Migrate(entry.Designs);
+        }
+        if(changed)
+        {
+            EzConfig.Save();
+        }
+
+        void Migrate(List<string> designs)
+        {
+            for(var i = 0; i < designs.Count; i++)
             {
-                for(var i = 0; i < x.Glamourer.Count; i++)
+                var name = designs[i];
+                if(!string.IsNullOrEmpty(name) && !Guid.TryParse(name, out _) && names.TryGetValue(name, out var id))
                 {
-                    if(!Guid.TryParse(x.Glamourer[i], out _))
-                    {
-                        if(entries.TryGetFirst(z => z.Name == x.Glamourer[i], out var value))
-                        {
-                            PluginLog.Information($">> Profile {p.Name}: glamourer changing {x.Glamourer[i]} -> {value.Identifier}");
-                            x.Glamourer[i] = value.Identifier.ToString();
-                        }
-                    }
+                    designs[i] = id;
+                    changed = true;
                 }
             }
-        }
-        catch(Exception e)
-        {
-            e.Log();
         }
     }
 }

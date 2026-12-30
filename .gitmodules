@@ -6,10 +6,13 @@
 	url = https://github.com/Limiana/OtterGui
 [submodule "Glamourer.Api"]
 	path = Glamourer.Api
-	url = https://github.com/Limiana/Glamourer.Api
+	url = https://github.com/Ottermandias/Glamourer.Api.git
 [submodule "Penumbra.Api"]
 	path = Penumbra.Api
-	url = https://github.com/Limiana/Penumbra.Api
+	url = https://github.com/Ottermandias/Penumbra.Api.git
 [submodule "Loci.Api"]
 	path = Loci.Api
 	url = https://github.com/Limiana/Loci.Api
+[submodule "Luna"]
+	path = Luna
+	url = https://github.com/Ottermandias/Luna.git

@@ -38,7 +38,6 @@ public unsafe class DynamicBridge : IDalamudPlugin
     public HashSet<Guid> LociCleanupQueue = [];
     public bool ForceUpdate = false;
     public bool SoftForceUpdate = false;
-    public string MyOldDesign = null;
     public Random Random => Random.Shared;
     public TaskManager TaskManager;
     public const int DelayMS = 100;
@@ -128,18 +127,11 @@ public unsafe class DynamicBridge : IDalamudPlugin
     private void OnLogin()
     {
         C.SeenCharacters[Player.CID] = Player.NameWithWorld;
-        if(C.EnableGlamourer)
+        if(C.EnableGlamourer && !C.ManageGlamourerAutomation && GlamourerManager.Api.Ready)
         {
-            if(P.GlamourerManager.Reflector.GetAutomationGlobalState() && P.GlamourerManager.Reflector.GetAutomationStatusForChara())
+            if(GlamourerManager.Reflector.GetAutomationGlobalState() == true && GlamourerManager.Reflector.GetAutomationStatusForChara() == true)
             {
-                if(C.ManageGlamourerAutomation)
-                {
-                    //do nothing
-                }
-                else
-                {
-                    ChatPrinter.Orange("[DynamicBridge] Glamourer automation is enabled but DynamicBridge is not configured to work together with it. This will cause issues. Either disable Glamourer automation or configure DynamicBridge accordingly (/db - settings).");
-                }
+                ChatPrinter.Orange("[DynamicBridge] Glamourer automation is active for this character. Open /db and go to Settings to pause matching sets while using DynamicBridge designs.");
             }
         }
 
@@ -168,7 +160,7 @@ public unsafe class DynamicBridge : IDalamudPlugin
                     rule.StickyRandom = Random.Shared.Next(0, rule.SelectedPresets.Count);
                 }
             }
-            foreach(var preset in profile.Presets)
+            foreach(var preset in profile.GetPresetsUnion().Append(profile.FallbackPreset))
             {
                 if(C.StickyCustomize && C.Sticky)
                 {
@@ -188,7 +180,7 @@ public unsafe class DynamicBridge : IDalamudPlugin
                 }
             }
         }
-        ForceUpdate = C.ForceUpdateOnRandomize && C.Sticky && (C.StickyPresets || C.StickyCustomize || C.StickyGlamourer || C.StickyHonorific || C.StickyPenumbra) && (C.UserInputRandomizerTime >= 0.75);
+        ForceUpdate |= C.ForceUpdateOnRandomize && C.Sticky && (C.StickyPresets || C.StickyCustomize || C.StickyGlamourer || C.StickyHonorific || C.StickyPenumbra) && (C.UserInputRandomizerTime >= 0.75);
 
         RandomizedRecently = false;
     }
@@ -277,21 +269,39 @@ public unsafe class DynamicBridge : IDalamudPlugin
 
     private void Logout()
     {
-        MyOldDesign = null;
-        if(C.EnableCustomize) TaskManager.Enqueue(() => CustomizePlusManager.RestoreState());
+        EndAppearanceSession();
         LastJob = 0;
         LastOnlineStatus = 0;
         LastItems = [];
-        if(C.EnablePenumbra)
-        {
-            //PenumbraManager.UnsetAssignmentIfNeeded();
-        }
-        //LastGS = -1;
     }
 
     private void OnUpdate()
     {
-        if(Player.Interactable && !Svc.Condition[ConditionFlag.Fishing])
+        GlamourerManager.UpdateProvider();
+        PenumbraManager.UpdateProvider();
+        var cid = Svc.PlayerState.ContentId;
+        if(AppearanceCID != 0 && cid != 0 && cid != AppearanceCID)
+        {
+            EndAppearanceSession();
+        }
+        if(Svc.Condition[ConditionFlag.LoggingOut])
+        {
+            if(Player.Interactable && EzThrottler.Throttle("LogoutUpdateGS", 30000))
+            {
+                Utils.UpdateGearsetCache();
+            }
+            TaskManager.Abort();
+            if(cid != 0 && cid == AppearanceCID && Svc.Objects.LocalPlayer != null)
+            {
+                SelectOtherIntegrations(null, false);
+            }
+            SelectAppearance(null, false);
+            UpdateAppearance(true);
+            ForceUpdate = true;
+            return;
+        }
+        var zoning = Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51];
+        if(cid != 0 && Player.Interactable && !Svc.Condition[ConditionFlag.Fishing] && !zoning)
         {
             if(LastJob != Player.Object.ClassJob.RowId)
             {
@@ -329,17 +339,35 @@ public unsafe class DynamicBridge : IDalamudPlugin
                 Randomizer();
             }
 
-            var profile = Utils.GetProfileByCID(Player.CID);
-            if(!TaskManager.IsBusy && profile != null)
+            var profile = C.Enable ? Utils.GetProfileByCID(cid) : null;
+            if(LastProfile != profile)
+            {
+                TaskManager.Abort();
+                ForceUpdate |= LastProfile != null;
+                LastProfile = profile;
+                SelectedPresets.Clear();
+                ActiveRules.Clear();
+                RuleActivationTimers.Clear();
+                RuleDeactivationTimers.Clear();
+            }
+            if(profile == null)
+            {
+                LastRule.Clear();
+                SelectAppearance(null, false);
+                SelectOtherIntegrations(null, false);
+                UpdateAppearance();
+            }
+            else if(!TaskManager.IsBusy)
             {
                 List<ApplyRule> newRule = [];
                 List<ApplyRule> rulesMatchingConditions = [];
+                var staticPreset = profile.GetStaticPreset();
                 if(C.Enable)
                 {
-                    if(profile.IsStaticExists())
+                    if(staticPreset != null)
                     {
                         newRule = [StaticRule];
-                        StaticRule.SelectedPresets = [profile.GetStaticPreset().Name];
+                        StaticRule.SelectedPresets = [staticPreset.Name];
                     }
                     else
                     {
@@ -393,11 +421,7 @@ public unsafe class DynamicBridge : IDalamudPlugin
                                 (!C.Cond_Mount || ((x.Mounts.Count == 0 || x.Mounts.Contains(Utils.GetCurrentMountId()))
                                 && (!C.AllowNegativeConditions || !x.Not.Mounts.Contains(Utils.GetCurrentMountId()))))
                                 &&
-                                x.Extra_Conditions.SelectMany(extraConditionsFromPlugin => extraConditionsFromPlugin
-	                                .Value.Select(extraCondition => (sourcePlugin: extraConditionsFromPlugin.Key, conditionName: extraCondition.Key, items: extraCondition.Value)))
-	                                .Where(extraCondition => C.Extra_Conditions[extraCondition.sourcePlugin][extraCondition.conditionName])
-	                                .All(extraCondition =>
-		                                !ConditionsManager.conditions.TryGetValue(extraCondition.sourcePlugin, out var conditionsFromPlugin) || !conditionsFromPlugin.TryGetValue(extraCondition.conditionName, out var condition) || condition.IsValid(extraCondition.items, x.Not.Extra_Conditions[extraCondition.sourcePlugin][extraCondition.conditionName]));
+                                ConditionsManager.Matches(x);
 
                             if(conditionsMet)
                             {
@@ -451,7 +475,7 @@ public unsafe class DynamicBridge : IDalamudPlugin
                     var matchingRule = profile.GetRulesUnion(true).FirstOrDefault(r => r.GUID == activeRuleId);
                     if(matchingRule == null || !rulesMatchingConditions.Contains(matchingRule))
                     {
-                        if(matchingRule != null && matchingRule.DeactivationDelay > 0)
+                        if(staticPreset == null && matchingRule != null && matchingRule.Enabled && matchingRule.DeactivationDelay > 0)
                         {
                             // Start deactivation timer if not already started
                             if(!RuleDeactivationTimers.ContainsKey(activeRuleId))
@@ -508,195 +532,43 @@ public unsafe class DynamicBridge : IDalamudPlugin
                 {
                     RuleActivationTimers.Remove(ruleId);
                 }
-                var DontChangeOnTerritoryChange = C.DontChangeOnTerritoryChange; // true: Don't change if rules are same on territory change, false (defualt): Use old method 
-                if(ForceUpdate || !Utils.GuidEquals(newRule, LastRule) || (SoftForceUpdate && newRule.Count > 0 && !DontChangeOnTerritoryChange))
+                var territoryUpdate = SoftForceUpdate && newRule.Count > 0 && !C.DontChangeOnTerritoryChange;
+                var staticChanged = staticPreset != null && SelectedPresets.FirstOrDefault() != staticPreset;
+                var changed = ForceUpdate || staticChanged || territoryUpdate || !Utils.GuidEquals(newRule, LastRule);
+                SoftForceUpdate = false;
+                if(changed)
                 {
-                    PluginLog.Debug($"Old rule: {LastRule.Print()}, new rule: {newRule.Print()} | {Utils.GuidEquals(newRule, LastRule)} | F:{ForceUpdate}");
+                    PluginLog.Debug($"Old rule: {LastRule.Print()}, new rule: {newRule.Print()} | F:{ForceUpdate}");
                     LastRule = newRule;
                     ForceUpdate = false;
-                    SoftForceUpdate = false;
-                    if(C.EnableMoodles) MoodlesManager.ResetCache();
-                    if(C.EnableLoci) LociManager.ResetCache();
-                    var DoNullGlamourer = true;
-                    var DoNullCustomize = true;
-                    var DoNullHonorific = true;
-                    var DoNullPenumbra = true;
-                    HashSet<Guid> moodleCleanup = [];
-                    HashSet<Guid> lociCleanup = [];
-                    for(var i = 0; i < newRule.Count; i++)
+                    SelectedPresets.Clear();
+                    if(staticPreset != null)
                     {
-                        var rule = newRule[i];
-                        var isLast = i == newRule.Count - 1;
-                        var isFirst = i == 0;
-                        if(rule != null && rule.SelectedPresets.Count > 0)
+                        SelectedPresets.Add(staticPreset);
+                    }
+                    else
+                    {
+                        foreach(var rule in newRule)
                         {
-                            var index = Random.Next(0, rule.SelectedPresets.Count);
-                            if(C.StickyPresets && C.Sticky)
+                            if(rule.SelectedPresets.Count > 0)
                             {
-                                index = rule.StickyRandom;
-                            }
-                            var preset = profile.GetPresetsUnion().FirstOrDefault(s => s.Name == rule.SelectedPresets[index]);
-                            if(preset != null)
-                            {
-                                if(C.EnablePenumbra)
+                                var index = ChooseIndex(rule.SelectedPresets.Count, C.StickyPresets, rule.StickyRandom);
+                                if(profile.GetPresetsUnion().TryGetFirst(x => x.Name == rule.SelectedPresets[index], out var preset))
                                 {
-                                    ApplyPresetPenumbra(preset, ref DoNullPenumbra);
-                                }
-                                if(C.EnableGlamourer)
-                                {
-                                    ApplyPresetGlamourer(preset, isFirst, ref DoNullGlamourer);
-                                }
-                                if(C.EnableHonorific)
-                                {
-                                    ApplyPresetHonorific(preset, ref DoNullHonorific);
-                                }
-                                if(C.EnableCustomize)
-                                {
-                                    ApplyPresetCustomize(preset, ref DoNullCustomize);
-                                }
-                                if(C.EnableMoodles)
-                                {
-                                    ApplyPresetMoodles(preset, moodleCleanup);
-                                }
-                                if(C.EnableLoci)
-                                {
-                                    ApplyPresetLoci(preset, lociCleanup);
+                                    SelectedPresets.Add(preset);
                                 }
                             }
                         }
                     }
-
-                    if(DoNullPenumbra)
-                    {
-                        ApplyPresetPenumbra(profile.FallbackPreset, ref DoNullPenumbra);
-                        if(DoNullPenumbra) NullPenumbra();
-                    }
-                    if(DoNullGlamourer)
-                    {
-                        ApplyPresetGlamourer(profile.FallbackPreset, true, ref DoNullGlamourer);
-                        if(DoNullGlamourer) NullGlamourer();
-                    }
-                    if(DoNullCustomize)
-                    {
-                        ApplyPresetCustomize(profile.FallbackPreset, ref DoNullCustomize);
-                        if(DoNullCustomize) NullCustomize();
-                    }
-                    if(DoNullHonorific)
-                    {
-                        ApplyPresetHonorific(profile.FallbackPreset, ref DoNullHonorific);
-                        if(DoNullHonorific) NullHonorific();
-                    }
-                    foreach(var x in MoodleCleanupQueue)
-                    {
-                        if(!moodleCleanup.Contains(x))
-                        {
-                            if(MoodlesManager.GetMoodles().Any(z => z.ID == x))
-                            {
-                                MoodlesManager.RemoveMoodle(x);
-                            }
-                            else if(MoodlesManager.GetPresets().Any(z => z.ID == x))
-                            {
-                                MoodlesManager.RemovePreset(x);
-                            }
-                        }
-                    }
-                    MoodleCleanupQueue = moodleCleanup;
-
-                    foreach(var x in LociCleanupQueue)
-                    {
-                        if(!lociCleanup.Contains(x))
-                        {
-                            if(LociManager.GetStatuses().Any(z => z.ID == x))
-                            {
-                                LociManager.RemoveStatus(x);
-                            }
-                            else if(LociManager.GetPresets().Any(z => z.ID == x))
-                            {
-                                LociManager.RemovePreset(x);
-                            }
-                        }
-                    }
-                    LociCleanupQueue = lociCleanup;
-
-                    void NullPenumbra()
-                    {
-                        if(!C.EnablePenumbra) return;
-                        PenumbraManager.UnsetAssignmentIfNeeded();
-                    }
-
-                    void NullHonorific()
-                    {
-                        if(!C.EnableHonorific) return;
-                        TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                        if(HonorificManager.WasSet) TaskManager.Enqueue(() => HonorificManager.SetTitle());
-                    }
-
-                    void NullCustomize()
-                    {
-                        if(!C.EnableCustomize) return;
-                        TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                        TaskManager.Enqueue(() => CustomizePlusManager.RestoreState());
-                    }
-
-                    void NullGlamourer()
-                    {
-                        if(!C.EnableGlamourer) return;
-                        if(C.ManageGlamourerAutomation)
-                        {
-                            TaskManager.Enqueue(() => GlamourerManager.Reflector.SetAutomationGlobalState(true), "GlamourerReflector.SetAutomationGlobalState = true");
-                        }
-                        if(C.GlamNoRuleBehaviour == GlamourerNoRuleBehavior.StoreRestore)
-                        {
-                            if(MyOldDesign != null)
-                            {
-                                //TaskManager.DelayNext(DelayMS);
-                                TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                                TaskManager.Enqueue(() =>
-                                {
-                                    GlamourerManager.SetMyCustomization(MyOldDesign);
-                                    MyOldDesign = null;
-                                }, "Set my customization to old design");
-                                PluginLog.Debug($"Saved design found, restoring");
-                            }
-                            else
-                            {
-                                //TaskManager.DelayNext(DelayMS);
-                                TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                                TaskManager.Enqueue(GlamourerManager.Revert);
-                                PluginLog.Debug($"No saved design found, reverting");
-                            }
-                        }
-                        else if(C.GlamNoRuleBehaviour == GlamourerNoRuleBehavior.RevertToAutomation)
-                        {
-                            if(C.RevertBeforeAutomationRestore)
-                            {
-                                TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                                TaskManager.Enqueue(GlamourerManager.Revert);
-                            }
-                            TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                            TaskManager.Enqueue(GlamourerManager.RevertToAutomation);
-                            PluginLog.Debug($"Reverting to automation");
-                        }
-                        else if(C.GlamNoRuleBehaviour == GlamourerNoRuleBehavior.RevertToNormal)
-                        {
-                            TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                            TaskManager.Enqueue(GlamourerManager.Revert);
-                            PluginLog.Debug($"Reverting to game state");
-                        }
-                    }
+                    AppearanceCID = cid;
+                }
+                if(AppearanceCID != 0)
+                {
+                    SelectAppearance(profile, changed);
+                    SelectOtherIntegrations(profile, changed);
+                    UpdateAppearance();
                 }
             }
-
-            if(Svc.Condition[ConditionFlag.LoggingOut])
-            {
-                if(EzThrottler.Throttle("LogoutUpdateGS", 30000)) Utils.UpdateGearsetCache();
-                if(C.EnablePenumbra) PenumbraManager.UnsetAssignmentIfNeeded();
-            }
-
-            /*if(!GenericHelpers.IsScreenReady() || EzConfigGui.Window.IsOpen)
-            {
-                CacheVersion++;
-            }*/
         }
         else
         {
@@ -713,75 +585,292 @@ public unsafe class DynamicBridge : IDalamudPlugin
         SoftForceUpdate = true;
     }
 
-    private void ApplyPresetPenumbra(Preset preset, ref bool DoNullPenumbra)
+    private ulong AppearanceCID;
+    private Profile LastProfile;
+    private List<Preset> SelectedPresets = [];
+    private bool GlamourerEnabled;
+    private bool PenumbraEnabled;
+    private bool ManageAutomation;
+
+    private static int ChooseIndex(int count, bool sticky, int index)
     {
-        if(preset.PenumbraType == SpecialPenumbraAssignment.Remove_Individual_Assignment)
-        {
-            PenumbraManager.SetAssignment("");
-            DoNullPenumbra = false;
-        }
-        else if(preset.PenumbraType == SpecialPenumbraAssignment.Use_No_Mods)
-        {
-            PenumbraManager.SetAssignment("None");
-            DoNullPenumbra = false;
-        }
-        else if(preset.Penumbra.Count > 0)
-        {
-            var index = Random.Next(preset.Penumbra.Count);
-            if(C.StickyPenumbra && C.Sticky) { index = preset.StickyRandomP; }
-            var randomAssignment = preset.Penumbra[index];
-            PenumbraManager.SetAssignment(randomAssignment);
-            DoNullPenumbra = false;
-        }
+        return C.Sticky && sticky && index >= 0 && index < count ? index : Random.Shared.Next(count);
     }
 
-    private void ApplyPresetGlamourer(Preset preset, bool isFirst, ref bool DoNullGlamourer)
+    private static PenumbraAssignment? ChoosePenumbra(Preset preset)
     {
-        if(preset.Glamourer.Count > 0 || preset.ComplexGlamourer.Count > 0)
+        if(preset.PenumbraType != SpecialPenumbraAssignment.Use_Named_Collection)
         {
-            var selectedIndex = Random.Shared.Next(0, preset.Glamourer.Count + preset.ComplexGlamourer.Count);
-            if(C.StickyGlamourer && C.Sticky) { selectedIndex = preset.StickyRandomG; }
-            var designs = new List<string>();
-            if(selectedIndex < preset.Glamourer.Count)
+            return new(preset.PenumbraType, null);
+        }
+        if(preset.Penumbra.Count == 0)
+        {
+            return null;
+        }
+        var index = ChooseIndex(preset.Penumbra.Count, C.StickyPenumbra, preset.StickyRandomP);
+        return new(preset.PenumbraType, preset.Penumbra[index]);
+    }
+
+    private static void ChooseGlamourer(Preset preset, List<string> designs)
+    {
+        var count = preset.Glamourer.Count + preset.ComplexGlamourer.Count;
+        if(count == 0)
+        {
+            return;
+        }
+        var index = ChooseIndex(count, C.StickyGlamourer, preset.StickyRandomG);
+        if(index < preset.Glamourer.Count)
+        {
+            designs.Add(preset.Glamourer[index]);
+        }
+        else
+        {
+            var name = preset.ComplexGlamourer[index - preset.Glamourer.Count];
+            var entry = C.ComplexGlamourerEntries.FirstOrDefault(x => x.Name == name);
+            if(entry != null)
             {
-                designs.Add(preset.Glamourer[selectedIndex]);
+                designs.AddRange(entry.Designs);
             }
             else
             {
-                var complexEntry = C.ComplexGlamourerEntries.FirstOrDefault(x => x.Name == preset.ComplexGlamourer[selectedIndex - preset.Glamourer.Count]);
-                if(complexEntry != null)
-                {
-                    foreach(var e in complexEntry.Designs)
-                    {
-                        designs.Add(e);
-                    }
-                }
-            }
-            foreach(var name in designs)
-            {
-                var design = Utils.GetDesignByGUID(name);
-                if(design != null)
-                {
-                    DoNullGlamourer = false;
-                    if(isFirst) MyOldDesign ??= GlamourerManager.GetMyCustomization();
-                    //TaskManager.DelayNext(60, true);
-                    if(isFirst)
-                    {
-                        if(C.ManageGlamourerAutomation)
-                        {
-                            TaskManager.Enqueue(() => GlamourerManager.Reflector.SetAutomationGlobalState(false), "GlamourerReflector.SetAutomationGlobalState = false");
-                        }
-                        if(C.RevertGlamourerBeforeApply)
-                        {
-                            TaskManager.Enqueue(GlamourerManager.Revert, "Revert character");
-                        }
-                    }
-                    TaskManager.Enqueue(Utils.WaitUntilInteractable);
-                    TaskManager.Enqueue(() => GlamourerManager.ApplyToSelf(design.Value), $"ApplyToSelf({design})");
-                    PluginLog.Debug($"Applying design {design}");
-                }
+                PluginLog.Warning($"Layered design not found - {name}");
             }
         }
+    }
+
+    private void SelectAppearance(Profile profile, bool changed)
+    {
+        var enabled = profile != null && C.Enable;
+        var penumbra = enabled && C.EnablePenumbra;
+        var glamourer = enabled && C.EnableGlamourer;
+        if(PenumbraEnabled != penumbra || (changed && penumbra))
+        {
+            PenumbraEnabled = penumbra;
+            PenumbraAssignment? assignment = null;
+            if(penumbra)
+            {
+                foreach(var preset in SelectedPresets)
+                {
+                    assignment = ChoosePenumbra(preset) ?? assignment;
+                }
+                assignment ??= ChoosePenumbra(profile.FallbackPreset);
+            }
+            PenumbraManager.Select(assignment);
+        }
+        if(GlamourerEnabled != glamourer || (changed && glamourer))
+        {
+            GlamourerEnabled = glamourer;
+            if(glamourer)
+            {
+                List<string> designs = [];
+                List<string> fallback = [];
+                foreach(var preset in SelectedPresets)
+                {
+                    ChooseGlamourer(preset, designs);
+                }
+                ChooseGlamourer(profile.FallbackPreset, fallback);
+                GlamourerManager.Select(designs, fallback);
+            }
+            else
+            {
+                GlamourerManager.Select(null, null);
+            }
+        }
+        var manage = glamourer && C.ManageGlamourerAutomation;
+        if(ManageAutomation != manage)
+        {
+            ManageAutomation = manage;
+            GlamourerManager.SetAutomationManagement(manage);
+        }
+    }
+
+    private void UpdateAppearance(bool immediate = false)
+    {
+        if(!PenumbraManager.Api.Pending && !GlamourerManager.Api.Pending)
+        {
+            return;
+        }
+        if(AppearanceCID == 0 || AppearanceCID != Svc.PlayerState.ContentId || Svc.Objects.LocalPlayer == null)
+        {
+            return;
+        }
+        if(!immediate && (Svc.ClientState.IsGPosing || PenumbraManager.WaitingForRedraw()))
+        {
+            return;
+        }
+        if(!GlamourerManager.Prepare() && !immediate && !PenumbraManager.Restoring)
+        {
+            return;
+        }
+        if(PenumbraManager.Update())
+        {
+            GlamourerManager.ReapplyAfterRedraw();
+        }
+        var pending = PenumbraManager.Api.Ready && PenumbraManager.Api.Pending;
+        if(immediate || (!pending && !PenumbraManager.WaitingForRedraw()))
+        {
+            GlamourerManager.Update(immediate);
+        }
+    }
+
+    private void EndAppearanceSession()
+    {
+        TaskManager?.Abort();
+        if(AppearanceCID != 0)
+        {
+            var cid = Svc.PlayerState.ContentId;
+            if(cid == AppearanceCID && Svc.Objects.LocalPlayer != null)
+            {
+                SelectOtherIntegrations(null, false);
+            }
+            else
+            {
+                HonorificManager.WasSet = false;
+                if(cid == 0)
+                {
+                    CustomizePlusManager.RestoreState();
+                }
+                else
+                {
+                    CustomizePlusManager.ClearState();
+                }
+                MoodleCleanupQueue.Clear();
+                LociCleanupQueue.Clear();
+                LastIntegrations = default;
+            }
+            SelectAppearance(null, false);
+            UpdateAppearance(true);
+            GlamourerManager.EndSession();
+            PenumbraManager.EndSession();
+            AppearanceCID = 0;
+        }
+        LastProfile = null;
+        LastRule.Clear();
+        SelectedPresets.Clear();
+        ActiveRules.Clear();
+        RuleActivationTimers.Clear();
+        RuleDeactivationTimers.Clear();
+        ForceUpdate = true;
+    }
+
+    private (bool Honorific, bool Customize, bool Moodles, bool Loci) LastIntegrations;
+
+    private void SelectOtherIntegrations(Profile profile, bool changed)
+    {
+        var active = profile != null;
+        var current = (Honorific: active && C.EnableHonorific, Customize: active && C.EnableCustomize, Moodles: active && C.EnableMoodles, Loci: active && C.EnableLoci);
+        if(!changed && current == LastIntegrations)
+        {
+            return;
+        }
+
+        var honorific = current.Honorific && (changed || !LastIntegrations.Honorific);
+        var customize = current.Customize && (changed || !LastIntegrations.Customize);
+        var moodles = current.Moodles && (changed || !LastIntegrations.Moodles);
+        var loci = current.Loci && (changed || !LastIntegrations.Loci);
+        var noTitle = true;
+        var noProfile = true;
+        HashSet<Guid> moodleCleanup = [];
+        HashSet<Guid> lociCleanup = [];
+        if(customize)
+        {
+            CustomizePlusManager.ResetCache();
+        }
+        if(moodles)
+        {
+            MoodlesManager.ResetCache();
+        }
+        if(loci)
+        {
+            LociManager.ResetCache();
+        }
+        foreach(var preset in SelectedPresets)
+        {
+            if(honorific)
+            {
+                ApplyPresetHonorific(preset, ref noTitle);
+            }
+            if(customize)
+            {
+                ApplyPresetCustomize(preset, ref noProfile);
+            }
+            if(moodles)
+            {
+                ApplyPresetMoodles(preset, moodleCleanup);
+            }
+            if(loci)
+            {
+                ApplyPresetLoci(preset, lociCleanup);
+            }
+        }
+
+        if(customize && noProfile)
+        {
+            ApplyPresetCustomize(profile.FallbackPreset, ref noProfile);
+        }
+        if(honorific && noTitle)
+        {
+            ApplyPresetHonorific(profile.FallbackPreset, ref noTitle);
+        }
+        if(noProfile && (customize || !current.Customize) && CustomizePlusManager.WasSet)
+        {
+            CustomizePlusManager.RestoreState();
+        }
+        if(noTitle && (honorific || !current.Honorific) && HonorificManager.WasSet)
+        {
+            HonorificManager.SetTitle();
+        }
+
+        if(moodles || !current.Moodles)
+        {
+            foreach(var x in MoodleCleanupQueue)
+            {
+                if(MoodlesManager.GetMoodles().Any(z => z.ID == x))
+                {
+                    MoodlesManager.RemoveMoodle(x);
+                }
+                else if(MoodlesManager.GetPresets().Any(z => z.ID == x))
+                {
+                    MoodlesManager.RemovePreset(x);
+                }
+            }
+            MoodleCleanupQueue = moodleCleanup;
+        }
+        if(loci || !current.Loci)
+        {
+            foreach(var x in LociCleanupQueue)
+            {
+                if(LociManager.GetStatuses().Any(z => z.ID == x))
+                {
+                    LociManager.RemoveStatus(x);
+                }
+                else if(LociManager.GetPresets().Any(z => z.ID == x))
+                {
+                    LociManager.RemovePreset(x);
+                }
+            }
+            LociCleanupQueue = lociCleanup;
+        }
+        LastIntegrations = current;
+    }
+
+    private void QueueForCharacter(Action apply)
+    {
+        var cid = AppearanceCID;
+        var profile = LastProfile;
+        TaskManager.Enqueue(() =>
+        {
+            if(!C.Enable || Svc.Condition[ConditionFlag.LoggingOut] || Svc.PlayerState.ContentId != cid || Utils.GetProfileByCID(cid) != profile)
+            {
+                return true;
+            }
+            if(!ECommons.GameHelpers.Player.Interactable || Svc.Condition[ConditionFlag.BetweenAreas] || Svc.Condition[ConditionFlag.BetweenAreas51])
+            {
+                return false;
+            }
+            apply();
+            return true;
+        });
     }
 
     private void ApplyPresetHonorific(Preset preset, ref bool DoNullHonorific)
@@ -790,12 +879,15 @@ public unsafe class DynamicBridge : IDalamudPlugin
         if(hfiltered.Length > 0)
         {
             DoNullHonorific = false;
-            var index = Random.Next(hfiltered.Length);
-            if(C.StickyHonorific && C.Sticky) { index = preset.StickyRandomH; }
-            ;
+            var index = ChooseIndex(hfiltered.Length, C.StickyHonorific, preset.StickyRandomH);
             var randomTitle = hfiltered[index];
-            TaskManager.Enqueue(Utils.WaitUntilInteractable);
-            TaskManager.Enqueue(() => HonorificManager.SetTitle(randomTitle));
+            QueueForCharacter(() =>
+            {
+                if(C.EnableHonorific)
+                {
+                    HonorificManager.SetTitle(randomTitle);
+                }
+            });
         }
     }
 
@@ -805,59 +897,79 @@ public unsafe class DynamicBridge : IDalamudPlugin
         if(cfiltered.Length > 0)
         {
             DoNullCustomize = false;
-            var index = Random.Next(cfiltered.Length);
-            if(C.StickyCustomize && C.Sticky) { index = preset.StickyRandomC; }
-            ;
+            var index = ChooseIndex(cfiltered.Length, C.StickyCustomize, preset.StickyRandomC);
             var randomCusProfile = cfiltered[index];
-            TaskManager.Enqueue(Utils.WaitUntilInteractable);
-            TaskManager.Enqueue(() => CustomizePlusManager.SetProfile(randomCusProfile, Player.NameWithWorld));
+            QueueForCharacter(() =>
+            {
+                if(C.EnableCustomize)
+                {
+                    CustomizePlusManager.SetProfile(randomCusProfile, Player.NameWithWorld);
+                }
+            });
         }
     }
 
     private void ApplyPresetMoodles(Preset preset, HashSet<Guid> moodleCleanup)
     {
-        MoodlesManager.ResetCache();
         foreach(var x in preset.Moodles)
         {
             if(MoodlesManager.GetMoodles().TryGetFirst(z => z.ID == x.Guid, out var m))
             {
                 PluginLog.Debug($"Applying Moodle {m}");
                 MoodlesManager.ApplyMoodle(x.Guid);
-                if(x.Cancel) moodleCleanup.Add(x.Guid);
+                MoodleCleanupQueue.Remove(x.Guid);
+                if(x.Cancel)
+                {
+                    moodleCleanup.Add(x.Guid);
+                }
             }
             else if(MoodlesManager.GetPresets().TryGetFirst(z => z.ID == x.Guid, out var mp))
             {
                 PluginLog.Debug($"Applying Moodle preset {mp}");
                 MoodlesManager.ApplyPreset(x.Guid);
-                if(x.Cancel) moodleCleanup.Add(x.Guid);
+                MoodleCleanupQueue.Remove(x.Guid);
+                if(x.Cancel)
+                {
+                    moodleCleanup.Add(x.Guid);
+                }
             }
         }
     }
 
     private void ApplyPresetLoci(Preset preset, HashSet<Guid> lociCleanup)
     {
-        LociManager.ResetCache();
         foreach(var x in preset.LociData)
         {
             if(LociManager.GetStatuses().TryGetFirst(z => z.ID == x.Guid, out var s))
             {
                 PluginLog.Debug($"Applying Loci status {s}");
                 LociManager.ApplyStatus(x.Guid);
-                if(x.Cancel) lociCleanup.Add(x.Guid);
+                LociCleanupQueue.Remove(x.Guid);
+                if(x.Cancel)
+                {
+                    lociCleanup.Add(x.Guid);
+                }
             }
             else if(LociManager.GetPresets().TryGetFirst(z => z.ID == x.Guid, out var p))
             {
                 PluginLog.Debug($"Applying Loci preset {p}");
                 LociManager.ApplyPreset(x.Guid);
-                if(x.Cancel) lociCleanup.Add(x.Guid);
+                LociCleanupQueue.Remove(x.Guid);
+                if(x.Cancel)
+                {
+                    lociCleanup.Add(x.Guid);
+                }
             }
         }
     }
 
     public void Dispose()
     {
-        Memory.Dispose();
-        ConditionsManager.Dispose();
+        EndAppearanceSession();
+        GlamourerManager?.Dispose();
+        PenumbraManager?.Dispose();
+        Memory?.Dispose();
+        ConditionsManager?.Dispose();
         ECommonsMain.Dispose();
         P = null;
         C = null;

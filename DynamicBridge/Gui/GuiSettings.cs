@@ -48,7 +48,7 @@ public static class GuiSettings
             ImGui.Checkbox($"Attempt to preserve rules", ref C.Sticky);
             if(C.Sticky)
             {
-                ImGuiEx.Spacing();
+                
                 ImGuiEx.SetNextItemWidthScaled(200f);
                 ImGuiEx.EnumCombo($"Randomizer Setting", ref C.RandomChoosenType);
                 if(C.RandomChoosenType == RandomTypes.Timer)
@@ -69,18 +69,18 @@ public static class GuiSettings
                         C.UserInputRandomizerTime = Math.Max(ReloadSpeed, C.UserInputRandomizerTime);
                     }
                     ;
-                    ImGuiEx.Spacing(); ImGuiEx.Spacing();
+                     
                     ImGui.Checkbox("Force update on randomize", ref C.ForceUpdateOnRandomize);
                 }
-                ImGuiEx.Spacing();
+                
                 ImGui.Checkbox($"Attempt to preserve presets", ref C.StickyPresets);
-                ImGuiEx.Spacing();
+                
                 ImGui.Checkbox($"Attempt to preserve glamourer", ref C.StickyGlamourer);
-                ImGuiEx.Spacing();
+                
                 ImGui.Checkbox($"Attempt to preserve customize", ref C.StickyCustomize);
-                ImGuiEx.Spacing();
+                
                 ImGui.Checkbox($"Attempt to preserve honorific   ", ref C.StickyHonorific); //Cheaty spaces to make it all line up
-                ImGuiEx.Spacing();
+                
                 ImGui.Checkbox($"Attempt to preserve penumbra", ref C.StickyPenumbra);
             }
 
@@ -93,9 +93,9 @@ public static class GuiSettings
             ImGui.Checkbox($"[Beta] Enable Incognito Mode (WORK IN PROGRESS, ONLY HIDES IN SOME PLACES YET)", ref C.NoNames);
             ImGuiEx.HelpMarker($"Replaces your character name with random animal name and your world name with random fantasy world name. Same name will always generate same counterparts, for you but not for other people. Additionally, hides text in input fields and shows temporary profile/preset ID instead of name.");
             ImGuiEx.HelpMarker($"Warning! No names will be censored in Log and Debug tabs and Dalamud.log! \nWarning! If you share configuration file AND censored name, original name CAN BE RESTORED. If you need to send configuration file and ensure that you remain anonymous, click Regenerate Censor Seed button, send configuration and click the button again.", ImGuiColors.DalamudOrange);
-            ImGuiEx.Spacing();
+            
             ImGui.Checkbox($"Use only replacement words with same first letter as original when possible.", ref C.LesserCensor);
-            ImGuiEx.Spacing();
+            
             if(ImGui.Button("Regenerate Censor Seed"))
             {
                 C.CensorSeed = Guid.NewGuid().ToString();
@@ -174,11 +174,11 @@ public static class GuiSettings
             //glam
 
             ImGui.Checkbox("Glamourer", ref C.EnableGlamourer);
-            DrawPluginCheck("Glamourer", "1.2.2.2");
-            ImGuiEx.Spacing();
+            DrawApiCheck(P.GlamourerManager.Api);
+            
             ImGuiEx.TextV($"DynamicBridge behavior when no Glamourer rule is found:");
             ImGui.SameLine();
-            ImGuiEx.Spacing();
+            
             ImGuiEx.SetNextItemWidthScaled(200f);
             ImGuiEx.EnumCombo("##dbglamdef", ref C.GlamNoRuleBehaviour, GlamourerNoRuleBehaviorNames);
             if(C.ManageGlamourerAutomation)
@@ -188,19 +188,25 @@ public static class GuiSettings
                     ImGuiEx.HelpMarker("Revert to Automation is recommended if you are using Glamourer automation.", ImGuiColors.DalamudRed, FontAwesomeIcon.ExclamationTriangle.ToIconString());
                 }
             }
-            ImGuiEx.Spacing();
-            ImGui.Checkbox("Allow DynamicBridge to manage Glamourer's automation setting", ref C.ManageGlamourerAutomation);
-            ImGuiEx.HelpMarker("If this setting is enabled, Glamourer's global automation setting will be automatically disabled upon applying any rule and will be automatically enabled when no rules are found.");
-            if(P.GlamourerManager.Reflector.GetAutomationGlobalState() && P.GlamourerManager.Reflector.GetAutomationStatusForChara())
+            
+            ImGui.Checkbox("Pause Glamourer automation sets for this character", ref C.ManageGlamourerAutomation);
+            ImGuiEx.HelpMarker("While a DynamicBridge design is active, matching sets are paused for everyone in them. Keep NPCs and other characters in separate sets to keep their automation running.");
+            if(C.EnableGlamourer && P.GlamourerManager.Api.Ready)
             {
-                if(!C.ManageGlamourerAutomation)
+                var global = P.GlamourerManager.Reflector.GetAutomationGlobalState();
+                var character = global == true && !C.ManageGlamourerAutomation ? P.GlamourerManager.Reflector.GetAutomationStatusForChara() : false;
+                if(global == null || character == null)
                 {
-                    ImGuiEx.HelpMarker("You MUST enable this setting or disable Glamourer's automation, otherwise either Glamourer's or DynamicBridge's automation will not work correctly.", ImGuiColors.DalamudRed, FontAwesomeIcon.ExclamationTriangle.ToIconString());
+                    ImGuiEx.HelpMarker("Could not verify Glamourer automation. Check the global and character settings in Glamourer.", ImGuiColors.DalamudYellow, FontAwesomeIcon.ExclamationTriangle.ToIconString());
+                }
+                else if(global == true && character == true && !C.ManageGlamourerAutomation)
+                {
+                    ImGuiEx.HelpMarker("Glamourer automation is active for this character. Enable this option to pause matching sets while using DynamicBridge designs.", ImGuiColors.DalamudRed, FontAwesomeIcon.ExclamationTriangle.ToIconString());
                 }
             }
-            ImGuiEx.Spacing();
+            
             ImGui.Checkbox("Revert character before restoring automation", ref C.RevertBeforeAutomationRestore);
-            ImGuiEx.Spacing();
+            
             ImGui.Checkbox("Revert character before applying rule", ref C.RevertGlamourerBeforeApply);
 
 
@@ -215,12 +221,12 @@ public static class GuiSettings
 
             ImGui.Checkbox("Honorific", ref C.EnableHonorific);
             DrawPluginCheck("Honorific", "1.4.2.0");
-            ImGuiEx.Spacing();
+            
             ImGui.Checkbox($"Allow selecting titles registered for other characters", ref C.HonotificUnfiltered);
 
             //penumbra
             ImGui.Checkbox("Penumbra", ref C.EnablePenumbra);
-            DrawPluginCheck("Penumbra", "1.0.1.0");
+            DrawApiCheck(P.PenumbraManager.Api);
 
             //moodles
             ImGui.Checkbox("Moodles", ref C.EnableMoodles);
@@ -256,6 +262,16 @@ public static class GuiSettings
                     new TimelineSegment(22f / 24, 24f / 24, rule.Not.Times.Contains(ETime.Night) ? 2 : rule.Times.Contains(ETime.Night) ? 1 : 0)
                 ];
             }
+        }
+    }
+
+    private static void DrawApiCheck(IPC.AppearanceProvider api)
+    {
+        ImGui.SameLine();
+        ImGuiEx.Text(api.Ready ? EColor.GreenBright : EColor.RedBright, api.Status);
+        if(api.Error != null)
+        {
+            ImGuiEx.TextWrapped(ImGuiColors.DalamudYellow, api.Error);
         }
     }
 

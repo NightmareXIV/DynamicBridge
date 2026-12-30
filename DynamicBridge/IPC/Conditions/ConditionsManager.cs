@@ -86,6 +86,29 @@ public class ConditionsManager : IDisposable
 		return true;
 	}
 
+    public bool Matches(ApplyRule rule)
+    {
+        foreach(var (source, filters) in rule.Extra_Conditions)
+        {
+            if(!C.Extra_Conditions.TryGetValue(source, out var settings) || !conditions.TryGetValue(source, out var available))
+            {
+                continue;
+            }
+            rule.Not.Extra_Conditions.TryGetValue(source, out var excluded);
+            foreach(var (name, items) in filters)
+            {
+                if(settings.TryGetValue(name, out var enabled) && enabled && available.TryGetValue(name, out var condition))
+                {
+                    if(!condition.IsValid(items, excluded?.GetValueOrDefault(name) ?? []))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
 	public void Dispose()
 	{
 		Svc.PluginInterface.ActivePluginsChanged -= PluginsChanged;

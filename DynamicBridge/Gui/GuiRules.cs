@@ -694,7 +694,7 @@ public static unsafe class GuiRules
                                 var name = cond.Name.ToString();
                                 if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
                                 if(OnlySelected[filterCnt] && !rule.Worlds.Contains(cond.RowId)) continue;
-                                ImGuiEx.Spacing();
+                                
                                 DrawSelector(name, cond.RowId, rule.Worlds, rule.Not.Worlds);
                             }
                         }

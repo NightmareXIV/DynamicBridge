@@ -68,7 +68,7 @@ public class MoodlesManager
         try
         {
             MoodleCache = GetRegisteredMoodles();
-            return MoodleCache;
+            return MoodleCache ?? [];
         }
         catch(Exception e)
         {
@@ -84,7 +84,7 @@ public class MoodlesManager
         try
         {
             MoodleProfilesCache = GetRegisteredProfiles();
-            return MoodleProfilesCache;
+            return MoodleProfilesCache ?? [];
         }
         catch(Exception e)
         {

@@ -74,7 +74,7 @@ public class LociManager
         try
         {
             StatusCache = GetStatusList.Invoke();
-            return StatusCache;
+            return StatusCache ?? [];
         }
         catch(Exception e)
         {
@@ -92,7 +92,7 @@ public class LociManager
         try
         {
             PresetCache = GetPresetList.Invoke();
-            return PresetCache;
+            return PresetCache ?? [];
         }
         catch(Exception e)
         {
@@ -109,7 +109,7 @@ public class LociManager
         try
         {
             EventCache = GetEventList.Invoke();
-            return EventCache;
+            return EventCache ?? [];
         }
         catch(Exception e)
         {

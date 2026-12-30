@@ -114,7 +114,10 @@ public static unsafe class Utils
 
     public static void ResetCaches()
     {
+        P.GlamourerManager.Api.Refresh();
         P.GlamourerManager.ResetCache();
+        P.PenumbraManager.Api.Refresh();
+        P.PenumbraManager.ResetCache();
         P.MoodlesManager.ResetCache();
         P.LociManager.ResetCache();
         P.CustomizePlusManager.ResetCache();
@@ -139,7 +142,7 @@ public static unsafe class Utils
         var clist = P.CustomizePlusManager.GetProfiles([Player.NameWithWorld]);
         foreach(var x in preset.Customize)
         {
-            if(clist.Any(h => h.UniqueId.ToString() == x))
+            if(Guid.TryParse(x, out var guid) && clist.Any(h => h.UniqueId == guid))
             {
                 yield return x;
             }
@@ -255,16 +258,6 @@ public static unsafe class Utils
     {
         var h = HousingManager.Instance();
         return $"{Svc.Data.GetExcelSheet<TerritoryType>().GetRowOrDefault(Svc.ClientState.TerritoryType)?.PlaceNameRegion.ValueNullable?.Name.ExtractText()}, Ward {h->GetCurrentWard() + 1}, plot {h->GetCurrentPlot() + 1}";
-    }
-
-    public static GlamourerDesignInfo? GetDesignByGUID(string GUID)
-    {
-        var designs = P.GlamourerManager.GetDesigns();
-        foreach(var d in designs)
-        {
-            if(d.Identifier.ToString() == GUID) return d;
-        }
-        return null;
     }
 
     public static bool TryFindBytes(this byte[] haystack, byte[] needle, out int pos)

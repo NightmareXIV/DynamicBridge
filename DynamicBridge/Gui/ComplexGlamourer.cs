@@ -33,19 +33,22 @@ public static unsafe class ComplexGlamourer
                     if(ImGui.IsWindowAppearing()) Utils.ResetCaches();
                     FiltersSelection();
                     var designs = P.GlamourerManager.GetDesigns().OrderBy(x => x.Name);
+                    var selected = gEntry.Designs.ToLookup(P.GlamourerManager.Resolve);
+                    if(!P.GlamourerManager.Api.Ready)
+                    {
+                        ImGuiEx.Text(ImGuiColors.DalamudYellow, "Glamourer designs unavailable. Saved selections are shown below.");
+                    }
                     foreach(var x in designs)
                     {
-                        var name = x.Name;
-                        var id = x.Identifier.ToString();
-                        var transformedName = P.GlamourerManager.TransformName(id);
+                        var id = selected[x.Identifier].FirstOrDefault() ?? x.Identifier.ToString();
+                        var transformedName = P.GlamourerManager.TransformName(x.Identifier.ToString());
                         if(Filter.Length > 0 && !transformedName.Contains(Filter, StringComparison.OrdinalIgnoreCase)) continue;
                         if(OnlySelected && !gEntry.Designs.Contains(id)) continue;
                         ImGuiEx.CollectionCheckbox($"{transformedName}##{x.Identifier}", id, gEntry.Designs);
                     }
-                    foreach(var x in gEntry.Designs)
+                    foreach(var x in selected[null])
                     {
-                        if(designs.Any(d => d.Identifier.ToString() == x)) continue;
-                        ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+                        ImGui.PushStyleColor(ImGuiCol.Text, P.GlamourerManager.Api.Ready ? ImGuiColors.DalamudRed : ImGuiColors.DalamudYellow);
                         ImGuiEx.CollectionCheckbox($"{x}", x, gEntry.Designs, false, true);
                         ImGui.PopStyleColor();
                     }

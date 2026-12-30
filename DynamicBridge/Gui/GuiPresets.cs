@@ -423,12 +423,17 @@ public static class GuiPresets
                             {
                                 List<(string[], Action)> items = [];
                                 var designs = P.GlamourerManager.GetDesigns().OrderBy(x => P.GlamourerManager.TransformName(x.Identifier.ToString()));
+                                var selected = preset.Glamourer.ToLookup(P.GlamourerManager.Resolve);
+                                if(!P.GlamourerManager.Api.Ready)
+                                {
+                                    ImGuiEx.Text(ImGuiColors.DalamudYellow, "Glamourer designs unavailable. Saved selections are shown below.");
+                                }
                                 foreach(var x in designs)
                                 {
                                     var name = x.Name;
-                                    var id = x.Identifier.ToString();
-                                    var fullPath = P.GlamourerManager.GetFullPath(id);
-                                    var transformedName = P.GlamourerManager.TransformName(id);
+                                    var id = selected[x.Identifier].FirstOrDefault() ?? x.Identifier.ToString();
+                                    var fullPath = P.GlamourerManager.GetFullPath(x.Identifier.ToString());
+                                    var transformedName = P.GlamourerManager.TransformName(x.Identifier.ToString());
                                     if(currentProfile.Pathes.Count > 0 && !fullPath.StartsWithAny(currentProfile.Pathes)) continue;
                                     if(Filters[filterCnt].Length > 0 && !transformedName.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
                                     var contains = preset.Glamourer.Contains(id);
@@ -457,14 +462,17 @@ public static class GuiPresets
                                     ));
                                     noresults = false;
                                 }
-                                foreach(var x in preset.Glamourer)
+                                foreach(var x in selected[null])
                                 {
-                                    if(designs.Any(d => d.Identifier.ToString() == x)) continue;
                                     items.Add(([], () =>
                                     {
-                                        if(Utils.CollectionSelectable(ImGuiColors.DalamudRed, $"{x}", x, preset.Glamourer, true))
+                                        if(Utils.CollectionSelectable(P.GlamourerManager.Api.Ready ? ImGuiColors.DalamudRed : ImGuiColors.DalamudYellow, $"{x}", x, preset.Glamourer, true))
                                         {
                                             preset.StickyRandomG = Random.Shared.Next(0, preset.Glamourer.Count + preset.ComplexGlamourer.Count);
+                                            if(C.AutoApplyOnChange)
+                                            {
+                                                P.ForceUpdate = true;
+                                            }
                                         }
                                     }
 
@@ -508,6 +516,10 @@ public static class GuiPresets
                                         if(Utils.CollectionSelectable(ImGuiColors.DalamudRed, $"{x}", x, preset.ComplexGlamourer, true))
                                         {
                                             preset.StickyRandomG = Random.Shared.Next(0, preset.Glamourer.Count + preset.ComplexGlamourer.Count);
+                                            if(C.AutoApplyOnChange)
+                                            {
+                                                P.ForceUpdate = true;
+                                            }
                                         }
                                     }
 
@@ -580,44 +592,54 @@ public static class GuiPresets
                             ImGui.PushStyleVar(ImGuiStyleVar.IndentSpacing, Utils.IndentSpacing);
                             if(ImGui.IsWindowAppearing()) Utils.ResetCaches();
                             FiltersSelection();
-                            var profiles = P.CustomizePlusManager.GetProfiles(isGlobal ? null : currentProfile.Characters.Select(Utils.GetCharaNameFromCID)).OrderBy(x => P.CustomizePlusManager.TransformName($"{x.UniqueId}"));
-                            var index = 0;
+                            var profiles = P.CustomizePlusManager.GetProfiles(isGlobal ? null : currentProfile.Characters.Select(Utils.GetCharaNameFromCID)).OrderBy(x => P.CustomizePlusManager.TransformName($"{x.UniqueId}")).ToArray();
+                            var selected = preset.Customize.ToLookup(x => Guid.TryParse(x, out var id) ? id : (Guid?)null);
                             List<(string[], Action)> items = [];
                             foreach(var x in profiles)
                             {
-                                index++;
-                                ImGui.PushID(index);
+                                var id = selected[x.UniqueId].FirstOrDefault() ?? x.UniqueId.ToString();
                                 var name = P.CustomizePlusManager.TransformName($"{x.UniqueId}");
                                 var fullPath = P.CustomizePlusManager.GetFullPath($"{x.UniqueId}");
                                 if(currentProfile.CustomizePathes.Count > 0 && !fullPath.StartsWithAny(currentProfile.CustomizePathes)) continue;
                                 if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
-                                if(OnlySelected[filterCnt] && !preset.Customize.Contains($"{x.UniqueId}")) continue;
-                                var contains = preset.Customize.Contains($"{x.UniqueId}");
+                                var contains = preset.Customize.Contains(id);
+                                if(OnlySelected[filterCnt] && !contains)
+                                {
+                                    continue;
+                                }
                                 items.Add((name.SplitDirectories()[0..^1], () =>
                                 {
-                                    if(Utils.CollectionSelectable(contains ? Colors.TabGreen : null, $"{name}  ", $"{x.UniqueId}", preset.Customize))
+                                    if(Utils.CollectionSelectable(contains ? Colors.TabGreen : null, $"{name}  ##{x.UniqueId}", id, preset.Customize))
                                     {
                                         preset.StickyRandomC = Random.Shared.Next(0, preset.CustomizeFiltered().ToArray().Length);
-                                        if(C.AutofillFromGlam && preset.Name == "" && preset.Customize.Contains($"{x.UniqueId}")) preset.Name = name;
+                                        if(C.AutofillFromGlam && preset.Name == "" && preset.Customize.Contains(id))
+                                        {
+                                            preset.Name = name;
+                                        }
                                     }
                                     if(ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Middle))
                                     {
                                         if(contains)
                                         {
-                                            preset.StickyRandomC = preset.Customize.IndexOf($"{x.UniqueId}");
-                                            P.ForceUpdate = true;
+                                            var index = preset.CustomizeFiltered().ToList().IndexOf(id);
+                                            if(index >= 0)
+                                            {
+                                                preset.StickyRandomC = index;
+                                                P.ForceUpdate = true;
+                                            }
                                         }
                                     }
                                 }
 
                                 ));
                                 noresults = false;
-                                ImGui.PopID();
                             }
                             foreach(var x in preset.Customize)
                             {
-                                if(profiles.Any(d => d.UniqueId.ToString() == x)) continue;
-                                ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudRed);
+                                if(Guid.TryParse(x, out var guid) && profiles.Any(d => d.UniqueId == guid))
+                                {
+                                    continue;
+                                }
                                 items.Add(([], () =>
                                 {
                                     if(Utils.CollectionSelectable(ImGuiColors.DalamudRed, $"{x}", x, preset.Customize, true))
@@ -627,7 +649,6 @@ public static class GuiPresets
                                 }
 
                                 ));
-                                ImGui.PopStyleColor();
                             }
                             if(noresults && Filters[filterCnt].Length == 0) OnlySelected[filterCnt] = false;
                             Utils.DrawFolder(items);
@@ -692,19 +713,16 @@ public static class GuiPresets
                             {
                                 var titles = P.HonorificManager.GetTitleData([chara]).OrderBy(x => x.Title);
                                 allTitles.AddRange(titles);
-                                var index = 0;
                                 foreach(var x in titles)
                                 {
-                                    index++;
-                                    ImGui.PushID(index);
                                     var name = x.Title;
                                     if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
                                     if(OnlySelected[filterCnt] && !preset.Honorific.Contains(name)) continue;
-                                    if(x.Color != null) ImGui.PushStyleColor(ImGuiCol.Text, new Vector4(x.Color.Value, 1f));
                                     var contains = preset.Honorific.Contains(x.Title);
+                                    var row = items.Count;
                                     items.Add(([Utils.GetCharaNameFromCID(chara)], () =>
                                     {
-                                        if(Utils.CollectionSelectable(contains ? Colors.TabGreen : null, $"{name}  ", x.Title, preset.Honorific))
+                                        if(Utils.CollectionSelectable(contains ? Colors.TabGreen : null, $"{name}  ##{chara}-{row}", x.Title, preset.Honorific))
                                         {
                                             preset.StickyRandomH = Random.Shared.Next(0, preset.HonorificFiltered().ToArray().Length);
                                             if(C.AutofillFromGlam && preset.Name == "" && preset.Honorific.Contains(x.Title)) preset.Name = name;
@@ -713,16 +731,18 @@ public static class GuiPresets
                                         {
                                             if(contains)
                                             {
-                                                preset.StickyRandomH = preset.Honorific.IndexOf(x.Title);
-                                                P.ForceUpdate = true;
+                                                var index = preset.HonorificFiltered().ToList().IndexOf(x.Title);
+                                                if(index >= 0)
+                                                {
+                                                    preset.StickyRandomH = index;
+                                                    P.ForceUpdate = true;
+                                                }
                                             }
                                         }
                                     }
 
                                     ));
                                     noresults = false;
-                                    if(x.Color != null) ImGui.PopStyleColor();
-                                    ImGui.PopID();
                                 }
                             }
                             foreach(var x in preset.Honorific)
@@ -790,55 +810,60 @@ public static class GuiPresets
                             ImGui.PushStyleVar(ImGuiStyleVar.IndentSpacing, Utils.IndentSpacing);
                             if(ImGui.IsWindowAppearing()) Utils.ResetCaches();
                             ImGuiEx.Text($"Assignment Type:");
-                            ImGuiEx.EnumCombo($"##asstype", ref preset.PenumbraType);
+                            ImGuiEx.EnumCombo("##asstype", ref preset.PenumbraType);
                             if(preset.PenumbraType == SpecialPenumbraAssignment.Use_Named_Collection)
                             {
                                 FiltersSelection();
-                                var collections = P.PenumbraManager.GetCollectionNames().Order();
-                                var index = 0;
+                                var collections = P.PenumbraManager.GetCollectionEntries().OrderBy(x => x.Value).ToArray();
+                                var selected = preset.Penumbra.ToLookup(P.PenumbraManager.GetGuidForCollection);
+                                var names = collections.ToLookup(x => x.Value, StringComparer.OrdinalIgnoreCase);
+                                if(!P.PenumbraManager.Api.Ready)
+                                {
+                                    ImGuiEx.Text(ImGuiColors.DalamudYellow, "Penumbra collections unavailable. Saved selections are shown below.");
+                                }
                                 List<(string[], Action)> items = [];
                                 foreach(var x in collections)
                                 {
-                                    index++;
-                                    ImGui.PushID(index);
-                                    var name = x;
-                                    if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
-                                    if(OnlySelected[filterCnt] && !preset.Penumbra.Contains(name)) continue;
-                                    var contains = preset.Penumbra.Contains(name);
+                                    var name = x.Value;
+                                    var duplicate = names[name].Count() > 1;
+                                    var value = selected[x.Key].FirstOrDefault() ?? (duplicate ? x.Key.ToString() : name);
+                                    var contains = preset.Penumbra.Contains(value);
+                                    if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        continue;
+                                    }
+                                    if(OnlySelected[filterCnt] && !contains)
+                                    {
+                                        continue;
+                                    }
                                     items.Add(([], () =>
                                     {
-                                        if(Utils.CollectionSelectable(contains ? Colors.TabGreen : null, $"{x}  ", x, preset.Penumbra))
+                                        var label = duplicate ? $"{name} ({x.Key})" : name;
+                                        if(Utils.CollectionSelectable(contains ? Colors.TabGreen : null, $"{label}  ##{x.Key}", value, preset.Penumbra))
                                         {
                                             preset.StickyRandomP = Random.Shared.Next(0, preset.Penumbra.Count);
-                                            if(C.AutofillFromGlam && preset.Name == "" && preset.Penumbra.Contains(x)) preset.Name = name;
-                                        }
-                                        if(ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Middle))
-                                        {
-                                            if(contains)
+                                            if(C.AutofillFromGlam && preset.Name == "" && preset.Penumbra.Contains(value))
                                             {
-                                                preset.StickyRandomP = preset.Penumbra.IndexOf(name);
-                                                P.ForceUpdate = true;
+                                                preset.Name = name;
                                             }
                                         }
-                                    }
-
-                                    ));
+                                        if(contains && ImGui.IsItemHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Middle))
+                                        {
+                                            preset.StickyRandomP = preset.Penumbra.IndexOf(value);
+                                            P.ForceUpdate = true;
+                                        }
+                                    }));
                                     noresults = false;
-                                    ImGui.PopID();
                                 }
-                                foreach(var x in preset.Penumbra)
+                                foreach(var x in selected[null])
                                 {
-                                    if(collections.Contains(x)) continue;
                                     items.Add(([], () =>
                                     {
-                                        if(Utils.CollectionSelectable(ImGuiColors.DalamudRed, $"{x}", x, preset.Penumbra, true))
+                                        if(Utils.CollectionSelectable(P.PenumbraManager.Api.Ready ? ImGuiColors.DalamudRed : ImGuiColors.DalamudYellow, $"{x}", x, preset.Penumbra, true))
                                         {
                                             preset.StickyRandomP = Random.Shared.Next(0, preset.Penumbra.Count);
                                         }
-                                        ;
-                                    }
-
-                                    ));
+                                    }));
                                 }
                                 if(noresults && Filters[filterCnt].Length == 0) OnlySelected[filterCnt] = false;
                                 Utils.DrawFolder(items);
@@ -924,14 +949,11 @@ public static class GuiPresets
                             FiltersSelection();
                             var moodles = P.MoodlesManager.GetMoodles().OrderBy(x => x.FullPath);
                             var moodlePresets = P.MoodlesManager.GetPresets().OrderBy(x => x.FullPath);
-                            var index = 0;
                             if(ImGuiEx.TreeNode(Colors.TabGreen, "Moodles", ImGuiTreeNodeFlags.DefaultOpen))
                             {
                                 List<(string[], Action)> items = [];
                                 foreach(var x in moodles)
                                 {
-                                    index++;
-                                    ImGui.PushID(index);
                                     var name = x.FullPath;
                                     if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
                                     if(OnlySelected[filterCnt] && !preset.Moodles.Any(z => z.Guid == x.ID)) continue;
@@ -939,7 +961,6 @@ public static class GuiPresets
                                     var parts = name.SplitDirectories();
                                     items.Add((parts[0..^1], () => ToggleMoodle(Colors.TabGreen, x.ID, parts[^1])));
                                     noresults = false;
-                                    ImGui.PopID();
                                 }
                                 Utils.DrawFolder(items);
                                 ImGui.TreePop();
@@ -949,8 +970,6 @@ public static class GuiPresets
                                 List<(string[], Action)> items = [];
                                 foreach(var x in moodlePresets)
                                 {
-                                    index++;
-                                    ImGui.PushID(index);
                                     var name = x.FullPath;
                                     if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
                                     if(OnlySelected[filterCnt] && !preset.Moodles.Any(z => z.Guid == x.ID)) continue;
@@ -958,7 +977,6 @@ public static class GuiPresets
                                     var parts = name.SplitDirectories();
                                     items.Add((parts[0..^1], () => ToggleMoodle(Colors.TabYellow, x.ID, parts[^1])));
                                     noresults = false;
-                                    ImGui.PopID();
                                 }
                                 Utils.DrawFolder(items);
                                 ImGui.TreePop();
@@ -1031,14 +1049,11 @@ public static class GuiPresets
                             FiltersSelection();
                             var statuses = P.LociManager.GetStatuses().OrderBy(x => x.FSPath);
                             var lociPresets = P.LociManager.GetPresets().OrderBy(x => x.FSPath);
-                            var index = 0;
                             if(ImGuiEx.TreeNode(Colors.TabGreen, "Loci Statuses", ImGuiTreeNodeFlags.DefaultOpen))
                             {
                                 List<(string[], Action)> items = [];
                                 foreach(var x in statuses)
                                 {
-                                    index++;
-                                    ImGui.PushID(index);
                                     var name = x.FSPath;
                                     if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
                                     if(OnlySelected[filterCnt] && !preset.LociData.Any(z => z.Guid == x.ID)) continue;
@@ -1046,7 +1061,6 @@ public static class GuiPresets
                                     var parts = name.SplitDirectories();
                                     items.Add((parts[0..^1], () => ToggleLociData(Colors.TabGreen, x.ID, parts[^1])));
                                     noresults = false;
-                                    ImGui.PopID();
                                 }
                                 Utils.DrawFolder(items);
                                 ImGui.TreePop();
@@ -1056,8 +1070,6 @@ public static class GuiPresets
                                 List<(string[], Action)> items = [];
                                 foreach(var x in lociPresets)
                                 {
-                                    index++;
-                                    ImGui.PushID(index);
                                     var name = x.FSPath;
                                     if(Filters[filterCnt].Length > 0 && !name.Contains(Filters[filterCnt], StringComparison.OrdinalIgnoreCase)) continue;
                                     if(OnlySelected[filterCnt] && !preset.LociData.Any(z => z.Guid == x.ID)) continue;
@@ -1065,7 +1077,6 @@ public static class GuiPresets
                                     var parts = name.SplitDirectories();
                                     items.Add((parts[0..^1], () => ToggleLociData(Colors.TabYellow, x.ID, parts[^1])));
                                     noresults = false;
-                                    ImGui.PopID();
                                 }
                                 Utils.DrawFolder(items);
                                 ImGui.TreePop();

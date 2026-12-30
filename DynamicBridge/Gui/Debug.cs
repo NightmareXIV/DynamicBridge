@@ -212,7 +212,7 @@ public static unsafe class Debug
             {
                 for (int i = 0; i < x.Indentation; i++)
                 {
-                    ImGuiEx.Spacing();
+                    
                 }
                 ImGuiEx.TextV($"{x.Name}");
             }
@@ -256,15 +256,17 @@ public static unsafe class Debug
             {
                 if(ImGui.Selectable($"{d}"))
                 {
-                    P.GlamourerManager.ApplyByGuid(d.Identifier);
+                    P.GlamourerManager.Commands.ApplyByGuid(d.Identifier);
                 }
-                ImGuiEx.Text($"    {P.GlamourerManager.Reflector.GetPathForDesignByGuid(d.Identifier)}");
+                ImGuiEx.Text($"    {P.GlamourerManager.GetFullPath(d.Identifier.ToString())}");
             }
-            if(ImGui.Button("Revert")) P.GlamourerManager.Revert();
-            ImGuiEx.Text($"Automation state: {P.GlamourerManager.Reflector.GetAutomationGlobalState()}");
-            ImGuiEx.Text($"Automation state for chara: {P.GlamourerManager.Reflector.GetAutomationStatusForChara()}");
-            if(ImGui.Button("Enable automation")) P.GlamourerManager.Reflector.SetAutomationGlobalState(true);
-            if(ImGui.Button("Disable automation")) P.GlamourerManager.Reflector.SetAutomationGlobalState(false);
+            if(ImGui.Button("Revert"))
+            {
+                P.GlamourerManager.Commands.Revert();
+            }
+            ImGuiEx.Text($"Global automation: {P.GlamourerManager.Reflector.GetAutomationGlobalState()?.ToString() ?? "Unknown"}");
+            ImGuiEx.Text($"Active set for this character: {P.GlamourerManager.Reflector.GetAutomationStatusForChara()?.ToString() ?? "Unknown"}");
+            ImGuiEx.Text($"Sets paused by DynamicBridge: {P.GlamourerManager.Reflector.AutomationDisabled}");
         }
 
         if(ImGui.CollapsingHeader("Honorific test"))
